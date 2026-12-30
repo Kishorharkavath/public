@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Aura Voice — Interactive Phone Preview</title>
+  <script src="https://www.gstatic.com/antigravity/web/dev/tailwindcss.min.js"></script>
+  <style>
+    @keyframes orbBreathe {
+      0%, 100% { transform: scale(0.97); }
+      50% { transform: scale(1.045); }
+    }
+    @keyframes orbHalo {
+      0% { transform: scale(0.98); opacity: 0.45; }
+      100% { transform: scale(1.48); opacity: 0; }
+    }
+    @keyframes orbSpin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .orb-core-anim { animation: orbBreathe 2.6s ease-in-out infinite; }
+    .orb-halo-anim { animation: orbHalo 2.2s cubic-bezier(0.2, 0.7, 0.3, 1) infinite; }
+    .orb-orbit-anim { animation: orbSpin 10s linear infinite; }
+    .orb-fast-orbit { animation: orbSpin 2s linear infinite; }
+    .phone-scroll::-webkit-scrollbar { width: 4px; }
+    .phone-scroll::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.12); border-radius: 99px; }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased m-0 p-4 sm:p-8">
+  <div class="max-w-4xl mx-auto flex flex-col lg:flex-row items-center lg:items-start justify-center gap-8">
+    <!-- Interactive Phone Frame -->
+    <div class="shrink-0 w-[340px] sm:w-[360px] rounded-[46px] p-3 bg-[#151821] border border-white/15 shadow-2xl">
+      <div class="relative rounded-[36px] overflow-hidden bg-[#07090F] text-[#F4F6FB] border border-white/10 flex flex-col h-[700px]">
+        <!-- Dynamic Island notch -->
+        <div class="pt-3 pb-1 flex items-center justify-between px-7 text-[11px] font-semibold text-white/80">
+          <span>9:41</span>
+          <div class="w-24 h-6 rounded-full bg-black border border-white/10"></div>
+          <span>5G 100%</span>
+        </div>
+
+        <!-- Screen Content -->
+        <div id="screen-root" class="flex-1 flex flex-col overflow-hidden"></div>
+
+        <!-- Bottom Tab Bar -->
+        <div id="tab-bar" class="flex items-center justify-around bg-[#0B0E17]/95 border-t border-white/10 pt-2.5 pb-4 px-2"></div>
+      </div>
+    </div>
+
+    <!-- Side Explanation Panel -->
+    <div class="flex-1 w-full max-w-md space-y-4">
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-2">
+        <div class="flex items-center gap-2">
+          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400"></span>
+          <span class="text-xs font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">Interactive Simulation</span>
+        </div>
+        <h1 class="text-xl font-bold text-[var(--foreground)]">Aura Voice — Phone Companion</h1>
+        <p class="text-sm text-[var(--muted-foreground)] leading-relaxed">
+          Preview all 4 screens from your React Native / Expo project. Tap the glowing orb on the phone to cycle through listening, thinking, tool execution, and speaking states — or tap a quick prompt chip to watch Aura create real tasks, notes, and memories live inside the preview.
+        </p>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-3">
+        <h2 class="text-sm font-semibold text-[var(--foreground)]">Try these flows</h2>
+        <div class="space-y-2 text-xs text-[var(--muted-foreground)]">
+          <button onclick="simulatePrompt('Add a high priority task to review my goals tonight.')" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--secondary)] hover:opacity-90 transition flex items-center justify-between text-[var(--foreground)]">
+            <span>Run <strong class="font-semibold">add_task</strong> tool via voice</span>
+            <span class="text-[var(--accent)]">Try →</span>
+          </button>
+          <button onclick="simulatePrompt('Save a note with my weekend hike checklist.')" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--secondary)] hover:opacity-90 transition flex items-center justify-between text-[var(--foreground)]">
+            <span>Run <strong class="font-semibold">save_note</strong> tool via voice</span>
+            <span class="text-[var(--accent)]">Try →</span>
+          </button>
+          <button onclick="simulatePrompt('Remember that I prefer morning focus blocks.')" class="w-full text-left px-3 py-2.5 rounded-xl bg-[var(--secondary)] hover:opacity-90 transition flex items-center justify-between text-[var(--foreground)]">
+            <span>Run <strong class="font-semibold">remember_fact</strong> memory</span>
+            <span class="text-[var(--accent)]">Try →</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="bg-[var(--card)] border border-[var(--border)] rounded-2xl p-5 space-y-2 text-xs text-[var(--muted-foreground)]">
+        <div class="font-semibold text-[var(--foreground)] text-sm">On your real phone</div>
+        <p>This preview simulates Gemini responses locally. Run <code class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--code-foreground)]">npx expo start</code> in <code class="px-1.5 py-0.5 rounded bg-[var(--secondary)] text-[var(--code-foreground)]">aura-voice-agent/</code>, scan the QR code with Expo Go, and paste your real Gemini API key in Settings.</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      tab: 'voice',
+      historySub: 'transcript',
+      workSub: 'tasks',
+      voiceState: 'idle', // idle | listening | thinking | running_tool | speaking
+      activeTool: '',
+      model: 'gemini-3.8-flash',
+      voiceEngine: 'device',
+      geminiVoice: 'Kore',
+      persona: 'companion',
+      autoSpeak: true,
+      apiKeySet: true,
+      messages: [
+        {
+          id: 'm1',
+          role: 'assistant',
+          text: 'Hey! I am Aura. Tap the orb whenever you want to talk, capture a task, save a note, or brainstorm together.',
+          time: '9:40 AM',
+          tools: [],
+        },
+      ],
+      tasks: [
+        { id: 't1', title: 'Review sprint notes before noon', priority: 'high', due: 'Today 12pm', done: false },
+        { id: 't2', title: 'Pick up cold brew beans', priority: 'low', due: 'Evening', done: false },
+      ],
+      notes: [
+        { id: 'n1', title: 'App idea', content: 'Voice-first daily journal that automatically groups weekly wins.', time: 'Today 8:15 AM' },
+      ],
+      memories: [
+        { id: 'mem1', category: 'Routine', fact: 'Enjoys short 25-minute focus sprints in the morning.' },
+      ],
+    };
+
+    const ORB_PALETTES = {
+      idle: 'linear-gradient(135deg, #3B82F6, #6366F1, #0EA5E9)',
+      listening: 'linear-gradient(135deg, #22D3EE, #34D399, #0EA5E9)',
+      thinking: 'linear-gradient(135deg, #A78BFA, #6366F1, #EC4899)',
+      running_tool: 'linear-gradient(135deg, #FBBF24, #F97316, #A78BFA)',
+      speaking: 'linear-gradient(135deg, #38BDF8, #818CF8, #2DD4BF)',
+    };
+
+    const ORB_BORDER = {
+      idle: '#3B82F6',
+      listening: '#22D3EE',
+      thinking: '#A78BFA',
+      running_tool: '#FBBF24',
+      speaking: '#38BDF8',
+    };
+
+    const QUICK_CHIPS = [
+      { label: 'What time?', prompt: 'What is the current date and time?' },
+      { label: 'Add task', prompt: 'Add a high priority task to review my goals tonight.' },
+      { label: 'Save note', prompt: 'Save a note with my weekend hike checklist.' },
+      { label: 'Remember', prompt: 'Remember that I prefer morning focus blocks.' },
+    ];
+
+    function nowTime() {
+      return new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+    }
+
+    function orbIcon(vs) {
+      if (vs === 'listening') return `<svg width="34" height="34" viewBox="0 0 24 24" fill="white"><rect x="6" y="6" width="12" height="12" rx="2.5"/></svg>`;
+      if (vs === 'thinking') return `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg>`;
+      if (vs === 'running_tool') return `<svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
+      if (vs === 'speaking') return `<svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>`;
+      return `<svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="11" rx="3"/><path d="M5 10v1a7 7 0 0 0 14 0v-1"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="8" y1="22" x2="16" y2="22"/></svg>`;
+    }
+
+    function simulatePrompt(promptText) {
+      state.tab = 'voice';
+      state.messages.push({ id: 'u' + Date.now(), role: 'user', text: promptText, time: nowTime(), tools: [] });
+      state.voiceState = 'thinking';
+      render();
+
+      const lower = promptText.toLowerCase();
+      setTimeout(() => {
+        if (lower.includes('task')) {
+          state.voiceState = 'running_tool';
+          state.activeTool = 'add task';
+          render();
+          setTimeout(() => {
+            state.tasks.unshift({ id: 't' + Date.now(), title: 'Review my goals tonight', priority: 'high', due: 'Tonight', done: false });
+            finishReply('Done! I added a high-priority task to review your goals tonight.', [{ label: 'Added task', detail: 'Review my goals tonight' }]);
+          }, 700);
+        } else if (lower.includes('note')) {
+          state.voiceState = 'running_tool';
+          state.activeTool = 'save note';
+          render();
+          setTimeout(() => {
+            state.notes.unshift({ id: 'n' + Date.now(), title: 'Weekend hike checklist', content: 'Water, trail mix, rain shell, charged power bank, offline map.', time: nowTime() });
+            finishReply('Saved your weekend hike checklist to Notes.', [{ label: 'Saved note', detail: 'Weekend hike checklist' }]);
+          }, 700);
+        } else if (lower.includes('remember')) {
+          state.voiceState = 'running_tool';
+          state.activeTool = 'remember fact';
+          render();
+          setTimeout(() => {
+            state.memories.unshift({ id: 'mem' + Date.now(), category: 'Preference', fact: 'Prefers morning focus blocks.' });
+            finishReply('Got it—I will remember that you prefer morning focus blocks.', [{ label: 'Remembered', detail: 'Prefers morning focus blocks' }]);
+          }, 700);
+        } else if (lower.includes('time')) {
+          state.voiceState = 'running_tool';
+          state.activeTool = 'get current datetime';
+          render();
+          setTimeout(() => {
+            const d = new Date().toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+            finishReply(`Right now it is ${d}.`, [{ label: 'Checked time', detail: nowTime() }]);
+          }, 600);
+        } else {
+          finishReply('I heard you! On your phone, Gemini 3.8 Flash handles your real audio directly and runs your tools automatically.', []);
+        }
+      }, 650);
+    }
+
+    function finishReply(text, tools) {
+      state.activeTool = '';
+      state.messages.push({ id: 'a' + Date.now(), role: 'assistant', text, time: nowTime(), tools });
+      state.voiceState = 'speaking';
+      render();
+      setTimeout(() => {
+        if (state.voiceState === 'speaking') {
+          state.voiceState = 'idle';
+          render();
+        }
+      }, 2200);
+    }
+
+    function handleOrbTap() {
+      if (state.voiceState === 'idle' || state.voiceState === 'speaking') {
+        state.voiceState = 'listening';
+        render();
+      } else if (state.voiceState === 'listening') {
+        simulatePrompt('Add a high priority task to review my goals tonight.');
+      } else {
+        state.voiceState = 'idle';
+        state.activeTool = '';
+        render();
+      }
+    }
+
+    function toggleTask(id) {
+      const t = state.tasks.find((x) => x.id === id);
+      if (t) t.done = !t.done;
+      render();
+    }
+
+    function renderVoiceScreen() {
+      const last = [...state.messages].reverse().find((m) => m.role === 'assistant');
+      const statusText =
+        state.voiceState === 'listening' ? 'Listening · 0:03' :
+        state.voiceState === 'thinking' ? 'Thinking...' :
+        state.voiceState === 'running_tool' ? `Running ${state.activeTool}...` :
+        state.voiceState === 'speaking' ? 'Speaking...' :
+        'Tap to talk';
+      const hintText =
+        state.voiceState === 'listening' ? 'Tap orb again when you finish speaking' :
+        state.voiceState === 'speaking' ? 'Tap orb to interrupt and reply' :
+        state.voiceState === 'idle' ? 'Voice companion with tasks, notes & memory' :
+        'Tap orb to cancel';
+      const borderCol = ORB_BORDER[state.voiceState];
+      const fastOrbit = state.voiceState === 'thinking' || state.voiceState === 'running_tool';
+
+      return `
+        <div class="flex-1 flex flex-col px-4 pt-3 pb-3 justify-between bg-gradient-to-b from-[#0B1224] via-[#07090F] to-[#07090F]">
+          <div class="flex items-center justify-between">
+            <div>
+              <div class="text-[22px] font-extrabold tracking-tight leading-tight">Aura</div>
+              <div class="text-[11px] text-[#6A748B]">${state.model.replace('gemini-', 'Gemini ')} · ${state.voiceEngine === 'gemini_tts' ? 'HD Voice' : 'Instant Voice'}</div>
+            </div>
+            <button onclick="state.tab='settings';render()" class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#141926] border border-white/10 text-[11px] font-semibold">
+              <span class="w-1.5 h-1.5 rounded-full ${state.apiKeySet ? 'bg-emerald-400' : 'bg-amber-400'}"></span>
+              <span>${state.apiKeySet ? 'Gemini Ready' : 'Add Key'}</span>
+            </button>
+          </div>
+
+          <div class="flex flex-col items-center justify-center my-auto py-2">
+            <div class="text-[19px] font-bold tracking-tight">${statusText}</div>
+            <div class="text-[12px] text-[#A4AEC4] mt-1 text-center">${hintText}</div>
+
+            <div class="relative flex items-center justify-center w-60 h-60 my-2">
+              <div class="absolute w-48 h-48 rounded-full border-2 orb-halo-anim" style="border-color:${borderCol}"></div>
+              <div class="absolute w-44 h-44 rounded-full blur-xl opacity-25" style="background:${borderCol}"></div>
+              <div class="absolute w-44 h-44 rounded-full border-2 ${fastOrbit ? 'orb-fast-orbit' : 'orb-orbit-anim'}" style="border-top-color:${borderCol};border-bottom-color:#6366F1;border-left-color:rgba(255,255,255,0.06);border-right-color:rgba(255,255,255,0.06)"></div>
+              <button onclick="handleOrbTap()" aria-label="Voice Orb" class="relative w-36 h-36 rounded-full flex items-center justify-center orb-core-anim border border-white/35 transition active:scale-95 cursor-pointer" style="background:${ORB_PALETTES[state.voiceState]};box-shadow:0 0 36px ${borderCol}88">
+                <div class="w-28 h-28 rounded-full bg-[#07090F]/20 border border-white/25 flex items-center justify-center">
+                  ${orbIcon(state.voiceState)}
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-2.5">
+            ${last ? `
+              <div class="rounded-2xl bg-[#0E121C] border border-white/10 p-3 space-y-2">
+                ${last.tools && last.tools.length ? `
+                  <div class="flex flex-wrap gap-1.5">
+                    ${last.tools.map((t) => `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-400/15 text-emerald-300 border border-emerald-400/30">${escapeHtml(t.label)} · <span class="font-normal text-white/75">${escapeHtml(t.detail)}</span></span>`).join('')}
+                  </div>
+                ` : ''}
+                <p class="text-[12.5px] leading-relaxed text-[#F4F6FB]">${escapeHtml(last.text)}</p>
+              </div>
+            ` : ''}
+            <div class="flex gap-1.5 overflow-x-auto pb-0.5">
+              ${QUICK_CHIPS.map((c) => `<button onclick="simulatePrompt('${c.prompt}')" class="shrink-0 px-3 py-1.5 rounded-full bg-[#141926] border border-white/10 text-[11px] font-semibold text-[#A4AEC4] hover:text-white transition">${c.label}</button>`).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderHistoryScreen() {
+      const content = state.historySub === 'transcript'
+        ? state.messages.map((m) => `
+            <div class="rounded-2xl p-3 border ${m.role === 'user' ? 'bg-[#4FD1FF]/10 border-[#4FD1FF]/25 ml-6' : 'bg-[#0E121C] border-white/10 mr-4'} space-y-1.5">
+              <div class="flex items-center justify-between text-[10px] text-[#6A748B] font-semibold">
+                <span class="${m.role === 'user' ? 'text-[#4FD1FF]' : 'text-violet-400'}">${m.role === 'user' ? 'You' : 'Aura'}</span>
+                <span>${m.time}</span>
+              </div>
+              ${m.tools && m.tools.length ? `<div class="flex flex-wrap gap-1">${m.tools.map((t) => `<span class="text-[9.5px] font-bold px-2 py-0.5 rounded-full bg-emerald-400/15 text-emerald-300 border border-emerald-400/30">${escapeHtml(t.label)}</span>`).join('')}</div>` : ''}
+              <p class="text-[12.5px] leading-relaxed">${escapeHtml(m.text)}</p>
+            </div>
+          `).join('')
+        : state.memories.map((mem) => `
+            <div class="rounded-2xl p-3 bg-[#0E121C] border border-white/10 space-y-1.5">
+              <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-violet-500/20 text-violet-300">${escapeHtml(mem.category)}</span>
+              <p class="text-[12.5px] text-white/90">${escapeHtml(mem.fact)}</p>
+            </div>
+          `).join('');
+
+      return `
+        <div class="flex-1 flex flex-col px-4 pt-3 overflow-hidden">
+          <div class="text-[22px] font-extrabold tracking-tight mb-3">History</div>
+          <div class="grid grid-cols-2 bg-[#0E121C] p-1 rounded-xl border border-white/10 mb-3 text-[12px] font-semibold">
+            <button onclick="state.historySub='transcript';render()" class="py-1.5 rounded-lg ${state.historySub === 'transcript' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Transcript (${state.messages.length})</button>
+            <button onclick="state.historySub='memory';render()" class="py-1.5 rounded-lg ${state.historySub === 'memory' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Memory (${state.memories.length})</button>
+          </div>
+          <div class="flex-1 overflow-y-auto phone-scroll space-y-2.5 pb-4">${content}</div>
+        </div>
+      `;
+    }
+
+    function renderWorkspaceScreen() {
+      const openCount = state.tasks.filter((t) => !t.done).length;
+      const content = state.workSub === 'tasks'
+        ? state.tasks.map((t) => {
+            const dotColor = t.priority === 'high' ? '#FB7185' : t.priority === 'low' ? '#34D399' : '#FBBF24';
+            return `
+              <button onclick="toggleTask('${t.id}')" class="w-full text-left rounded-2xl p-3 bg-[#0E121C] border border-white/10 flex items-center gap-3 ${t.done ? 'opacity-55' : ''}">
+                <span class="w-5 h-5 rounded-full border-2 shrink-0 flex items-center justify-center" style="border-color:${t.done ? '#34D399' : dotColor};background:${t.done ? '#34D399' : 'transparent'}">${t.done ? '✓' : ''}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-[13px] font-semibold ${t.done ? 'line-through text-[#6A748B]' : 'text-white'}">${escapeHtml(t.title)}</div>
+                  <div class="text-[10px] mt-0.5 flex gap-2"><span class="font-bold uppercase" style="color:${dotColor}">${t.priority}</span><span class="text-[#6A748B]">${escapeHtml(t.due || '')}</span></div>
+                </div>
+              </button>
+            `;
+          }).join('')
+        : state.notes.map((n) => `
+            <div class="rounded-2xl p-3 bg-[#0E121C] border border-white/10 space-y-1">
+              <div class="text-[13.5px] font-bold">${escapeHtml(n.title)}</div>
+              <p class="text-[12px] text-[#A4AEC4] leading-relaxed">${escapeHtml(n.content)}</p>
+              <div class="text-[10px] text-[#6A748B]">${n.time}</div>
+            </div>
+          `).join('');
+
+      return `
+        <div class="flex-1 flex flex-col px-4 pt-3 overflow-hidden">
+          <div class="text-[22px] font-extrabold tracking-tight">Tasks & Notes</div>
+          <div class="text-[11.5px] text-[#6A748B] mb-3">Created by voice with Aura or added manually</div>
+          <div class="grid grid-cols-2 bg-[#0E121C] p-1 rounded-xl border border-white/10 mb-3 text-[12px] font-semibold">
+            <button onclick="state.workSub='tasks';render()" class="py-1.5 rounded-lg ${state.workSub === 'tasks' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Tasks (${openCount})</button>
+            <button onclick="state.workSub='notes';render()" class="py-1.5 rounded-lg ${state.workSub === 'notes' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Notes (${state.notes.length})</button>
+          </div>
+          <div class="flex-1 overflow-y-auto phone-scroll space-y-2.5 pb-4">${content}</div>
+        </div>
+      `;
+    }
+
+    function renderSettingsScreen() {
+      const models = ['gemini-3.8-flash', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'];
+      const personas = ['companion', 'assistant', 'coach', 'copilot'];
+      return `
+        <div class="flex-1 flex flex-col px-4 pt-3 overflow-hidden">
+          <div class="text-[22px] font-extrabold tracking-tight">Settings</div>
+          <div class="text-[11.5px] text-[#6A748B] mb-3">Gemini key, voice engine & persona</div>
+          <div class="flex-1 overflow-y-auto phone-scroll space-y-3 pb-4">
+            <div class="rounded-2xl p-3.5 bg-[#0E121C] border border-white/10 space-y-2">
+              <div class="text-[13px] font-bold text-[#4FD1FF]">Gemini API Key</div>
+              <div class="px-3 py-2 rounded-xl bg-[#141926] border border-white/10 text-[12px] font-mono text-white/70">AIza••••••••••••••••••••••••</div>
+              <div class="text-[10.5px] text-emerald-400">Stored in encrypted device keystore</div>
+            </div>
+
+            <div class="rounded-2xl p-3.5 bg-[#0E121C] border border-white/10 space-y-2">
+              <div class="text-[13px] font-bold text-violet-300">Model</div>
+              ${models.map((m) => `
+                <button onclick="state.model='${m}';render()" class="w-full flex items-center justify-between px-3 py-2 rounded-xl border text-[12px] font-semibold ${state.model === m ? 'bg-[#4FD1FF]/10 border-[#4FD1FF]/50 text-white' : 'bg-[#141926] border-white/10 text-[#A4AEC4]'}">
+                  <span>${m.replace('gemini-', 'Gemini ')}</span>
+                  <span>${state.model === m ? '●' : '○'}</span>
+                </button>
+              `).join('')}
+            </div>
+
+            <div class="rounded-2xl p-3.5 bg-[#0E121C] border border-white/10 space-y-2">
+              <div class="text-[13px] font-bold text-emerald-300">Voice Output</div>
+              <div class="grid grid-cols-2 bg-[#141926] p-1 rounded-xl border border-white/10 text-[11px] font-semibold">
+                <button onclick="state.voiceEngine='device';render()" class="py-1.5 rounded-lg ${state.voiceEngine === 'device' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Instant Device</button>
+                <button onclick="state.voiceEngine='gemini_tts';render()" class="py-1.5 rounded-lg ${state.voiceEngine === 'gemini_tts' ? 'bg-[#1B2233] text-white' : 'text-[#6A748B]'}">Gemini HD</button>
+              </div>
+              ${state.voiceEngine === 'gemini_tts' ? `<div class="text-[11px] text-[#A4AEC4]">Voices: Kore, Aoede, Puck, Charon, Fenrir, Leda</div>` : `<div class="text-[11px] text-[#A4AEC4]">Uses native expo-speech · Free & instant</div>`}
+            </div>
+
+            <div class="rounded-2xl p-3.5 bg-[#0E121C] border border-white/10 space-y-2">
+              <div class="text-[13px] font-bold text-amber-300">Persona</div>
+              <div class="grid grid-cols-2 gap-1.5">
+                ${personas.map((p) => `
+                  <button onclick="state.persona='${p}';render()" class="py-2 rounded-xl border text-[11.5px] font-semibold capitalize ${state.persona === p ? 'bg-[#4FD1FF]/10 border-[#4FD1FF]/50 text-[#4FD1FF]' : 'bg-[#141926] border-white/10 text-[#A4AEC4]'}">${p}</button>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTabBar() {
+      const openTasks = state.tasks.filter((t) => !t.done).length;
+      const tabs = [
+        { id: 'voice', label: 'Aura' },
+        { id: 'history', label: 'History' },
+        { id: 'workspace', label: 'Tasks', badge: openTasks },
+        { id: 'settings', label: 'Settings' },
+      ];
+      return tabs.map((t) => {
+        const active = state.tab === t.id;
+        return `
+          <button onclick="state.tab='${t.id}';render()" class="relative flex flex-col items-center gap-1 px-3 py-0.5 text-[10.5px] font-semibold ${active ? 'text-white' : 'text-[#6A748B]'}">
+            ${t.badge ? `<span class="absolute -top-1 right-1 bg-blue-500 text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center">${t.badge}</span>` : ''}
+            <span class="w-4 h-4 rounded-full border-2 ${active ? 'border-[#4FD1FF] bg-[#4FD1FF]/25' : 'border-current opacity-60'}"></span>
+            <span>${t.label}</span>
+            ${active ? `<span class="w-4 h-0.5 rounded-full bg-[#4FD1FF]"></span>` : `<span class="w-4 h-0.5"></span>`}
+          </button>
+        `;
+      }).join('');
+    }
+
+    function render() {
+      const root = document.getElementById('screen-root');
+      if (state.tab === 'voice') root.innerHTML = renderVoiceScreen();
+      else if (state.tab === 'history') root.innerHTML = renderHistoryScreen();
+      else if (state.tab === 'workspace') root.innerHTML = renderWorkspaceScreen();
+      else root.innerHTML = renderSettingsScreen();
+      document.getElementById('tab-bar').innerHTML = renderTabBar();
+    }
+
+    render();
+  </script>
+</body>
+</html>
